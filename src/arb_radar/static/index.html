@@ -1,0 +1,192 @@
+<!doctype html>
+<!-- arb-radar dashboard. Written by Roman Baranov. Plain HTML, CSS and JS, no build step. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="arb-radar-mode" content="live">
+<title>arb-radar: on-chain arbitrage monitor</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111624'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%235b7cff' stroke-width='2'/%3E%3Cpath d='M16 16 L23 9' stroke='%232dd4a0' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#opps">Skip to opportunities</a>
+
+<header class="top" role="banner">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".35"/>
+      <circle cx="16" cy="16" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".6"/>
+      <path class="sweep" d="M16 16 L26 8" stroke="#2dd4a0" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="16" cy="16" r="2" fill="currentColor"/>
+    </svg>
+    <span class="name">arb-radar</span>
+    <span class="badge" id="mode-badge">...</span>
+  </div>
+  <nav class="chains" id="chains" aria-label="Chain"></nav>
+  <div class="status">
+    <div class="stat" data-tip="Latest block scanned on the selected chain"><span class="k">Block</span><span class="v mono" id="s-block">-</span></div>
+    <div class="stat" data-tip="Base fee plus priority fee, and what a two hop swap costs in gas"><span class="k">Gas</span><span class="v mono" id="s-gas">-</span></div>
+    <div class="stat" data-tip="New candidates first seen in the last minute"><span class="k">New/min</span><span class="v mono" id="s-rate">0</span></div>
+    <div class="stat rpc" data-tip="RPC health per chain"><span class="k">RPC</span><span class="v" id="s-rpc"></span></div>
+    <div class="stat clock"><span class="k">UTC</span><span class="v mono" id="s-clock">--:--:--</span></div>
+  </div>
+  <div class="actions">
+    <button class="icon-btn" id="btn-pause" aria-pressed="false" data-tip="Pause or resume the stream (P)" aria-label="Pause stream">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path class="i-pause" d="M7 4v12M13 4v12"/><path class="i-play" d="M6 4l10 6-10 6z"/></svg>
+    </button>
+    <button class="icon-btn" id="btn-help" data-tip="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 7.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1.9-1.1 1.8M10 14.5v.1"/><circle cx="10" cy="10" r="8"/></svg>
+    </button>
+    <button class="icon-btn" id="btn-full" data-tip="Monitor mode, full screen (F)" aria-label="Full screen monitor">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="banner" id="banner" hidden role="note"></div>
+
+<main class="wrap" id="app">
+  <section class="kpis" id="kpis" aria-label="Key figures"></section>
+
+  <div class="grid">
+    <div class="col-main">
+      <section class="panel" id="opps" aria-labelledby="opps-h">
+        <div class="panel-head">
+          <div>
+            <h2 id="opps-h">Opportunities</h2>
+            <p class="sub" id="opps-sub">Routes whose exact quote shows a profit before gas, each sized at its best input.</p>
+          </div>
+          <form class="filters" id="filters" onsubmit="return false">
+            <label>DEX
+              <select id="f-dex"><option value="">All</option></select>
+            </label>
+            <label>Min net $
+              <input id="f-net" type="number" step="0.01" placeholder="any" inputmode="decimal">
+            </label>
+            <label>Min size $
+              <input id="f-size" type="number" step="1" placeholder="any" inputmode="decimal">
+            </label>
+          </form>
+        </div>
+        <div class="table-wrap" id="table-wrap">
+          <table class="tbl" id="opp-table">
+            <thead><tr>
+              <th scope="col" class="hide-s">Chain</th>
+              <th scope="col">Route</th>
+              <th scope="col" class="num sortable hide-s" data-sort="size_usd"><button>Best size</button></th>
+              <th scope="col" class="num sortable hide-s" data-sort="gross_usd"><button>Gross</button></th>
+              <th scope="col" class="num sortable hide-s" data-sort="gas_usd"><button>Gas</button></th>
+              <th scope="col" class="num sortable" data-sort="net_usd" aria-sort="descending"><button>Net</button></th>
+              <th scope="col" class="num sortable hide-s" data-sort="blocks_alive"><button data-tip="Blocks since first seen. An upper bound, the scanner polls.">Alive</button></th>
+              <th scope="col" class="hide-s" data-tip="Marginal edge after pool fees, in bps, over the last scans">Edge</th>
+            </tr></thead>
+            <tbody id="opp-body" aria-live="polite"></tbody>
+          </table>
+          <div class="skeleton-rows" id="opp-skel" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="empty" id="opp-empty" hidden>
+          <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="22"/><circle cx="32" cy="32" r="12"/><path d="M32 32L48 18"/><circle cx="32" cy="32" r="2.5" class="dot"/></svg>
+          <div>
+            <strong>No open opportunity in this block.</strong>
+            <span>This is the normal state: gaps are closed inside the block they appear in. Below are the routes closest to break-even.</span>
+          </div>
+        </div>
+        <div class="near" id="near-wrap" hidden>
+          <h3>Nearest misses <span class="sub">marginal edge after pool fees, before gas. Below zero means no size is profitable.</span></h3>
+          <div class="table-wrap">
+            <table class="tbl tbl-near"><tbody id="near-body"></tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <div class="duo">
+        <section class="panel" aria-labelledby="mx-h">
+          <div class="panel-head">
+            <div><h2 id="mx-h">Pool price matrix</h2>
+              <p class="sub">Buy on the row pool, sell on the column pool. Cell is the gap in bps after both pool fees.</p></div>
+            <label class="inline">Pair <select id="mx-pair"></select></label>
+          </div>
+          <div class="matrix" id="matrix"><div class="skeleton block"></div></div>
+        </section>
+        <section class="panel" aria-labelledby="tg-h">
+          <div class="panel-head">
+            <div><h2 id="tg-h">Token graph</h2>
+              <p class="sub" id="tg-sub">Pools between the watched tokens. The best loop is highlighted.</p></div>
+          </div>
+          <div class="graph" id="graph"><div class="skeleton block"></div></div>
+        </section>
+      </div>
+
+      <section class="panel" aria-labelledby="cex-h">
+        <div class="panel-head">
+          <div><h2 id="cex-h">Exchange order books and CEX vs DEX</h2>
+            <p class="sub">Secondary view. Spreads between Kraken, Coinbase, Binance.US and OKX after taker fees, and on-chain prices against exchange mids. Information only.</p></div>
+        </div>
+        <div class="cex" id="cex"><div class="skeleton block"></div></div>
+      </section>
+    </div>
+
+    <aside class="col-side" aria-label="Charts">
+      <section class="panel chart" aria-labelledby="c1-h">
+        <div class="panel-head"><div><h2 id="c1-h">Best edge per block</h2><p class="sub">Largest marginal gap after pool fees, bps. Above zero is a candidate. Drawn up to 40.</p></div><div class="legend" id="c1-legend"></div></div>
+        <div class="plot" id="c-edge"></div>
+      </section>
+      <section class="panel chart" aria-labelledby="c2-h">
+        <div class="panel-head"><div><h2 id="c2-h">Candidates per block</h2><p class="sub">Grey: profit before gas. Green: still positive after gas.</p></div></div>
+        <div class="plot short" id="c-bars"></div>
+      </section>
+      <section class="panel chart" aria-labelledby="c3-h">
+        <div class="panel-head"><div><h2 id="c3-h">Gas cost of a two hop swap</h2><p class="sub">USD, from base fee, tip and the rollup data fee.</p></div></div>
+        <div class="plot short" id="c-gas"></div>
+      </section>
+      <section class="panel chart" aria-labelledby="c4-h">
+        <div class="panel-head"><div><h2 id="c4-h">How long candidates live</h2><p class="sub">Blocks from first seen to gone.</p></div></div>
+        <div class="plot short" id="c-hist"></div>
+      </section>
+      <section class="panel chart" aria-labelledby="c5-h">
+        <div class="panel-head"><div><h2 id="c5-h">Where the profit goes</h2><p class="sub" id="wf-sub">Selected opportunity.</p></div></div>
+        <div class="plot" id="c-wf"></div>
+      </section>
+    </aside>
+  </div>
+
+  <footer class="foot">
+    <span>Read-only market data. No orders, no keys, no wallets. Educational tool, not financial advice.</span>
+    <span>Written by Roman Baranov. <a href="https://github.com/wonderful-guy/arb-radar">Source</a></span>
+  </footer>
+</main>
+
+<div class="detail" id="detail" role="dialog" aria-modal="true" aria-labelledby="d-title" hidden tabindex="-1">
+  <div class="detail-bar">
+    <div class="d-nav">
+      <button class="icon-btn" id="d-prev" aria-label="Previous opportunity" data-tip="Previous (left arrow)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button>
+      <button class="icon-btn" id="d-next" aria-label="Next opportunity" data-tip="Next (right arrow)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg></button>
+    </div>
+    <div class="d-title"><h2 id="d-title">Opportunity</h2><div class="d-meta" id="d-meta"></div></div>
+    <button class="btn" id="d-close" aria-label="Close">Close <kbd>Esc</kbd></button>
+  </div>
+  <div class="detail-body" id="detail-body"></div>
+</div>
+
+<dialog class="help" id="help" aria-labelledby="help-h">
+  <h2 id="help-h">Keyboard shortcuts</h2>
+  <dl>
+    <div><dt><kbd>1</kbd> to <kbd>7</kbd></dt><dd>Select a chain (1 is all chains)</dd></div>
+    <div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move between rows</dd></div>
+    <div><dt><kbd>Enter</kbd></dt><dd>Open the selected opportunity full screen</dd></div>
+    <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous or next opportunity in the full screen view</dd></div>
+    <div><dt><kbd>Esc</kbd></dt><dd>Close the full screen view or this help</dd></div>
+    <div><dt><kbd>F</kbd></dt><dd>Monitor mode: the whole dashboard full screen</dd></div>
+    <div><dt><kbd>P</kbd></dt><dd>Pause or resume the stream</dd></div>
+    <div><dt><kbd>?</kbd></dt><dd>Show this help</dd></div>
+  </dl>
+  <form method="dialog"><button class="btn primary">Got it</button></form>
+</dialog>
+
+<div class="tip" id="tip" role="tooltip" hidden></div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>
